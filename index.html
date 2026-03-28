@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Flappy Bird</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #000;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      margin: 0 auto;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <script>
+    // ============ 初始化 Canvas ============
+    const canvas = document.getElementById('gameCanvas')
+    const ctx = canvas.getContext('2d')
+
+    // 适配屏幕
+    function resizeCanvas() {
+      canvas.width = window.innerWidth
+      canvas.height = window.innerHeight
+    }
+    resizeCanvas()
+    window.addEventListener('resize', resizeCanvas)
+
+    const W = () => canvas.width
+    const H = () => canvas.height
+
+    // ============ 游戏配置 ============
+    const CONFIG = {
+      birdSize: 30,
+      gravity: 0.4,
+      jumpForce: -7,
+      pipeWidth: 50,
+      pipeGap: 180,
+      pipeSpeed: 2.5,
+      pipeInterval: 180,
+    }
+
+    // ============ 游戏状态 ============
+    let gameState = 'ready'  // ready | playing | over
+    let score = 0
+    let bestScore = 0
+    let frameCount = 0
+    let birdY = 0
+    let birdVelocity = 0
+    let birdAngle = 0
+    let pipes = []
+    let groundX = 0
+
+    // 读取最高分
+    try {
+      const stored = localStorage.getItem('flappy-best')
+      if (stored) bestScore = parseInt(stored)
+    } catch (e) {}
+
+    function birdX() { return W() * 0.25 }
+
+    // ============ 管道生成 ============
+    function createPipe() {
+      const minTop = 80
+      const maxTop = H() - CONFIG.pipeGap - 100
+      const topHeight = Math.random() * (maxTop - minTop) + minTop
+      pipes.push({
+        x: W() + 10,
+        topHeight: topHeight,
+        bottomY: topHeight + CONFIG.pipeGap,
+        scored: false
+      })
+    }
+
+    // ============ 绘制函数 ============
+    function drawBackground() {
+      const gradient = ctx.createLinearGradient(0, 0, 0, H())
+      gradient.addColorStop(0, '#4ec0ca')
+      gradient.addColorStop(0.7, '#70c5ce')
+      gradient.addColorStop(1, '#a8e6cf')
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, W(), H())
+
+      ctx.fillStyle = 'rgba(255,255,255,0.6)'
+      drawCloud(W() * 0.15, H() * 0.12, 40)
+      drawCloud(W() * 0.55, H() * 0.08, 50)
+      drawCloud(W() * 0.8, H() * 0.18, 35)
+    }
+
+    function drawCloud(x, y, size) {
+      ctx.beginPath()
+      ctx.arc(x, y, size * 0.5, 0, Math.PI * 2)
+      ctx.arc(x + size * 0.4, y - size * 0.15, size * 0.4, 0, Math.PI * 2)
+      ctx.arc(x + size * 0.8, y, size * 0.45, 0, Math.PI * 2)
+      ctx.arc(x + size * 0.4, y + size * 0.1, size * 0.35, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    function drawGround() {
+      const groundHeight = 80
+      const groundY = H() - groundHeight
+
+      ctx.fillStyle = '#ded895'
+      ctx.fillRect(0, groundY, W(), groundHeight)
+
+      ctx.fillStyle = '#d2c87a'
+      for (let i = groundX % 30 - 30; i < W(); i += 30) {
+        ctx.fillRect(i, groundY, 15, 4)
+        ctx.fillRect(i + 10, groundY + 12, 15, 4)
+      }
+
+      ctx.fillStyle = '#8B7355'
+      ctx.fillRect(0, groundY, W(), 3)
+    }
+
+    function drawBird() {
+      ctx.save()
+      ctx.translate(birdX(), birdY)
+
+      birdAngle = Math.min(Math.max(birdVelocity * 3, -30), 90)
+      ctx.rotate(birdAngle * Math.PI / 180)
+
+      const s = CONFIG.birdSize
+
+      // 身体
+      ctx.fillStyle = '#f5c842'
+      ctx.beginPath()
+      ctx.ellipse(0, 0, s * 0.6, s * 0.45, 0, 0, Math.PI * 2)
+      ctx.fill()
+
+      // 翅膀
+      ctx.fillStyle = '#e6b830'
+      ctx.beginPath()
+      const wingY = gameState === 'playing' ? Math.sin(frameCount * 0.3) * 4 : 0
+      ctx.ellipse(-2, 2 + wingY, s * 0.3, s * 0.2, -0.3, 0, Math.PI * 2)
+      ctx.fill()
+
+      // 眼睛
+      ctx.fillStyle = '#fff'
+      ctx.beginPath()
+      ctx.arc(s * 0.2, -s * 0.12, s * 0.18, 0, Math.PI * 2)
+      ctx.fill()
+
+      // 瞳孔
+      ctx.fillStyle = '#333'
+      ctx.beginPath()
+      ctx.arc(s * 0.26, -s * 0.1, s * 0.09, 0, Math.PI * 2)
+      ctx.fill()
+
+      // 嘴巴
+      ctx.fillStyle = '#e87461'
+      ctx.beginPath()
+      ctx.moveTo(s * 0.4, -s * 0.05)
+      ctx.lineTo(s * 0.7, 0)
+      ctx.lineTo(s * 0.4, s * 0.1)
+      ctx.closePath()
+      ctx.fill()
+
+      ctx.restore()
+    }
+
+    function drawPipes() {
+      pipes.forEach(pipe => {
+        // 上管道
+        ctx.fillStyle = '#73bf2e'
+        ctx.fillRect(pipe.x, 0, CONFIG.pipeWidth, pipe.topHeight)
+        ctx.fillStyle = '#5a9e1e'
+        ctx.fillRect(pipe.x - 4, pipe.topHeight - 20, CONFIG.pipeWidth + 8, 20)
+
+        // 下管道
+        ctx.fillStyle = '#73bf2e'
+        ctx.fillRect(pipe.x, pipe.bottomY, CONFIG.pipeWidth, H() - pipe.bottomY)
+        ctx.fillStyle = '#5a9e1e'
+        ctx.fillRect(pipe.x - 4, pipe.bottomY, CONFIG.pipeWidth + 8, 20)
+
+        // 高光
+        ctx.fillStyle = 'rgba(255,255,255,0.15)'
+        ctx.fillRect(pipe.x + 5, 0, 8, pipe.topHeight - 20)
+        ctx.fillRect(pipe.x + 5, pipe.bottomY + 20, 8, H() - pipe.bottomY - 20)
+      })
+    }
+
+    function drawScore() {
+      ctx.fillStyle = '#555'
+      ctx.font = 'bold 48px Arial'
+      ctx.textAlign = 'center'
+      ctx.fillText(score, W() / 2 + 2, 82)
+
+      ctx.fillStyle = '#fff'
+      ctx.fillText(score, W() / 2, 80)
+    }
+
+    function drawReady() {
+      ctx.fillStyle = '#555'
+      ctx.font = 'bold 42px Arial'
+      ctx.textAlign = 'center'
+      ctx.fillText('Flappy Bird', W() / 2 + 2, H() * 0.28 + 2)
+      ctx.fillStyle = '#fff'
+      ctx.fillText('Flappy Bird', W() / 2, H() * 0.28)
+
+      const tipY = H() * 0.55
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'
+      ctx.font = '24px Arial'
+      ctx.fillText('点击屏幕 / 按空格键 开始', W() / 2 + 1, tipY + 1)
+      ctx.fillStyle = '#fff'
+      ctx.fillText('点击屏幕 / 按空格键 开始', W() / 2, tipY)
+
+      birdY = H() / 2 + Math.sin(frameCount * 0.05) * 15
+    }
+
+    function drawGameOver() {
+      ctx.fillStyle = 'rgba(0,0,0,0.4)'
+      ctx.fillRect(0, 0, W(), H())
+
+      const boardW = Math.min(W() * 0.7, 300)
+      const boardH = 200
+      const boardX = (W() - boardW) / 2
+      const boardY = H() * 0.28
+
+      ctx.fillStyle = '#DEB887'
+      ctx.fillRect(boardX, boardY, boardW, boardH)
+      ctx.strokeStyle = '#8B7355'
+      ctx.lineWidth = 4
+      ctx.strokeRect(boardX, boardY, boardW, boardH)
+
+      ctx.fillStyle = '#8B0000'
+      ctx.font = 'bold 36px Arial'
+      ctx.textAlign = 'center'
+      ctx.fillText('Game Over', W() / 2, boardY - 15)
+
+      ctx.fillStyle = '#333'
+      ctx.font = '22px Arial'
+      ctx.textAlign = 'left'
+      ctx.fillText('得分', boardX + 25, boardY + 55)
+      ctx.fillText('最高', boardX + 25, boardY + 110)
+
+      ctx.font = 'bold 36px Arial'
+      ctx.textAlign = 'right'
+      ctx.fillText(score, boardX + boardW - 25, boardY + 60)
+      ctx.fillText(bestScore, boardX + boardW - 25, boardY + 115)
+
+      if (score >= bestScore && score > 0) {
+        ctx.fillStyle = '#ff6347'
+        ctx.font = 'bold 16px Arial'
+        ctx.textAlign = 'center'
+        ctx.fillText('★ NEW RECORD ★', W() / 2, boardY + 155)
+      }
+
+      ctx.fillStyle = '#fff'
+      ctx.font = '22px Arial'
+      ctx.textAlign = 'center'
+      ctx.fillText('点击屏幕重新开始', W() / 2, boardY + boardH + 50)
+    }
+
+    // ============ 碰撞检测 ============
+    function checkCollision() {
+      const bLeft = birdX() - CONFIG.birdSize * 0.5
+      const bRight = birdX() + CONFIG.birdSize * 0.5
+      const bTop = birdY - CONFIG.birdSize * 0.4
+      const bBottom = birdY + CONFIG.birdSize * 0.4
+      const groundY = H() - 80
+
+      if (bBottom >= groundY || bTop <= 0) return true
+
+      for (const pipe of pipes) {
+        const pLeft = pipe.x
+        const pRight = pipe.x + CONFIG.pipeWidth
+        if (bRight > pLeft && bLeft < pRight) {
+          if (bTop < pipe.topHeight || bBottom > pipe.bottomY) return true
+        }
+      }
+      return false
+    }
+
+    // ============ 游戏逻辑 ============
+    function update() {
+      frameCount++
+
+      if (gameState === 'ready') {
+        groundX -= CONFIG.pipeSpeed
+        return
+      }
+      if (gameState !== 'playing') return
+
+      birdVelocity += CONFIG.gravity
+      birdY += birdVelocity
+
+      pipes.forEach(pipe => { pipe.x -= CONFIG.pipeSpeed })
+      pipes = pipes.filter(pipe => pipe.x + CONFIG.pipeWidth > -10)
+
+      if (frameCount % CONFIG.pipeInterval === 0) createPipe()
+
+      pipes.forEach(pipe => {
+        if (!pipe.scored && pipe.x + CONFIG.pipeWidth < birdX()) {
+          pipe.scored = true
+          score++
+        }
+      })
+
+      groundX -= CONFIG.pipeSpeed
+
+      if (checkCollision()) {
+        gameState = 'over'
+        if (score > bestScore) {
+          bestScore = score
+          try { localStorage.setItem('flappy-best', bestScore) } catch (e) {}
+        }
+        // 震动（如果手机支持）
+        if (navigator.vibrate) navigator.vibrate(100)
+      }
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, W(), H())
+      drawBackground()
+      drawPipes()
+      drawGround()
+      drawBird()
+      drawScore()
+
+      if (gameState === 'ready') drawReady()
+      else if (gameState === 'over') drawGameOver()
+    }
+
+    function gameLoop() {
+      update()
+      render()
+      requestAnimationFrame(gameLoop)
+    }
+
+    // ============ 输入处理 ============
+    function handleJump() {
+      if (gameState === 'ready') {
+        gameState = 'playing'
+        birdY = H() / 2
+        birdVelocity = CONFIG.jumpForce
+        createPipe()
+      } else if (gameState === 'playing') {
+        birdVelocity = CONFIG.jumpForce
+      } else if (gameState === 'over') {
+        gameState = 'ready'
+        score = 0
+        frameCount = 0
+        birdY = H() / 2
+        birdVelocity = 0
+        pipes = []
+      }
+    }
+
+    // 触摸（手机）
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault()
+      handleJump()
+    })
+
+    // 鼠标点击（电脑）
+    canvas.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      handleJump()
+    })
+
+    // 键盘空格（电脑）
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault()
+        handleJump()
+      }
+    })
+
+    // ============ 启动 ============
+    birdY = H() / 2
+    gameLoop()
+  </script>
+</body>
+</html>
